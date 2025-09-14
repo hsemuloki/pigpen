@@ -1,0 +1,204 @@
+<!doctype html>
+<meta charset="utf-8"/>
+<title>Pigpen Keyboard</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Arial;margin:18px;background:#f7f7f9;color:#111}
+  .wrap{max-width:900px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 12px}
+  #plain{width:100%;padding:8px;font-size:16px;box-sizing:border-box;margin-bottom:8px}
+  #symbols{min-height:120px;border:1px dashed #ccc;padding:12px;display:flex;flex-wrap:wrap;gap:8px;background:#fff}
+  .symbol{width:48px;height:48px;border-radius:6px;display:flex;align-items:center;justify-content:center;
+          box-shadow:0 0 0 1px rgba(0,0,0,0.04);background:#fff}
+  .kbd{margin-top:12px}
+  .row{display:flex;gap:6px;margin-bottom:6px}
+  .key{padding:8px 10px;border-radius:6px;background:#e9eef5;border:1px solid #d6e0ee;cursor:pointer;user-select:none;
+       display:flex;align-items:center;justify-content:center;min-width:48px;min-height:48px}
+  .key:active{transform:translateY(1px)}
+  .controls{margin-top:8px}
+  button{padding:8px 10px;border-radius:6px;border:none;background:#4762ff;color:#fff;cursor:pointer}
+  .small{font-size:13px;padding:6px 8px}
+  .meta{color:#666;font-size:13px;margin-top:10px}
+</style>
+<div class="wrap">
+  <h1>Pigpen keyboard — click keys or type (A–Z)</h1>
+  <textarea id="plain" rows="2" placeholder="Type here (letters only)"></textarea>
+  <div id="symbols" aria-live="polite"></div>
+
+  <div class="kbd">
+    <div class="row" id="row1"></div>
+    <div class="row" id="row2"></div>
+    <div class="row" id="row3"></div>
+    <div class="row" id="row4"></div>
+  </div>
+
+  <div class="controls">
+    <button id="clear">Clear</button>
+    <button id="copy" class="small">Copy plaintext</button>
+    <button id="download-svg" class="small">Download symbols as SVG</button>
+  </div>
+</div>
+
+<script>
+/* === Mapping === */
+const mappingGroup = (() => {
+  const grid = 'ABCDEFGHI'.split('');
+  const gridDot = 'JKLMNOPQR'.split('');
+  const xNoDot = 'STUV'.split('');
+  const xDot = 'WXYZ'.split('');
+  const map = {};
+  grid.forEach((ch,i)=> map[ch] = {type:'grid', idx:i, dot:false});
+  gridDot.forEach((ch,i)=> map[ch] = {type:'grid', idx:i, dot:true});
+  xNoDot.forEach((ch,i)=> map[ch] = {type:'x', idx:i, dot:false});
+  xDot.forEach((ch,i)=> map[ch] = {type:'x', idx:i, dot:true});
+  return map;
+})();
+
+function makePigpenSVG(letter, size=48){
+  letter = (letter||'').toUpperCase();
+  const info = mappingGroup[letter];
+  if(!info) return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"></svg>`;
+  const svgns = 'http://www.w3.org/2000/svg';
+
+  if(info.type === 'grid'){
+    const r = Math.floor(info.idx/3), c = info.idx%3;
+    const cellSize = 24/3;
+    const x = c * cellSize, y = r * cellSize;
+    let walls = [];
+    // Draw outer walls except the one facing inward
+    if (r === 0) walls.push(`M${x},${y} L${x+cellSize},${y}`);                
+    if (c === 0) walls.push(`M${x},${y} L${x},${y+cellSize}`);                
+    if (r === 2) walls.push(`M${x},${y+cellSize} L${x+cellSize},${y+cellSize}`); 
+    if (c === 2) walls.push(`M${x+cellSize},${y} L${x+cellSize},${y+cellSize}`); 
+    // Center cell (E, P) → draw all 4 walls
+    if (r===1 && c===1) {
+      walls = [
+        `M${x},${y} L${x+cellSize},${y}`,
+        `M${x},${y} L${x},${y+cellSize}`,
+        `M${x},${y+cellSize} L${x+cellSize},${y+cellSize}`,
+        `M${x+cellSize},${y} L${x+cellSize},${y+cellSize}`
+      ];
+    }
+    const path = walls.join(" ");
+    const dot = info.dot ? `<circle cx="${x+cellSize/2}" cy="${y+cellSize/2}" r="1.5"/>` : '';
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" xmlns="${svgns}">
+              <path d="${path}" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              ${dot}
+            </svg>`;
+  } else {
+    // X-shapes
+    const idx = info.idx;
+    const quads = [
+      `M12 4 L8 10 M12 4 L16 10`,    
+      `M20 12 L14 8 M20 12 L14 16`,  
+      `M12 20 L8 14 M12 20 L16 14`,  
+      `M4 12 L10 8 M4 12 L10 16`     
+    ];
+    const quad = quads[idx];
+    const dotPos = [
+      {x:12,y:6}, {x:18,y:12}, {x:12,y:18}, {x:6,y:12}
+    ][idx];
+    const dot = info.dot ? `<circle cx="${dotPos.x}" cy="${dotPos.y}" r="1.5"/>` : '';
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" xmlns="${svgns}">
+              <path d="${quad}" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              ${dot}
+            </svg>`;
+  }
+}
+
+const plain = document.getElementById('plain');
+const symbols = document.getElementById('symbols');
+const keysRow1 = document.getElementById('row1');
+const keysRow2 = document.getElementById('row2');
+const keysRow3 = document.getElementById('row3');
+const keysRow4 = document.getElementById('row4');
+
+const letters = "QWERTYUIOPASDFGHJKLZXCVBNM".split('');
+
+function makeKey(ch){
+  const el = document.createElement('div');
+  el.className='key';
+
+  if(ch === 'SPACE' || ch === 'BACK'){
+    el.textContent = ch;
+  } else {
+    el.innerHTML = makePigpenSVG(ch, 32); 
+    el.title = ch; // tooltip to know which letter
+  }
+
+  el.addEventListener('click', ()=>{
+    insertLetter(ch);
+  });
+  return el;
+}
+
+for(let i=0;i<10;i++) keysRow1.appendChild(makeKey(letters[i]||''));
+for(let i=10;i<19;i++) keysRow2.appendChild(makeKey(letters[i]||''));
+for(let i=19;i<26;i++) keysRow3.appendChild(makeKey(letters[i]||''));
+keysRow4.appendChild(makeKey('SPACE'));
+keysRow4.appendChild(makeKey('BACK'));
+
+function insertLetter(ch){
+  if(ch==='SPACE'){ plain.value += ' '; updateAll(); return; }
+  if(ch==='BACK'){ plain.value = plain.value.slice(0,-1); updateAll(); return; }
+  plain.value += ch;
+  updateAll();
+}
+
+function updateAll(){
+  const text = plain.value.toUpperCase().replace(/[^A-Z ]/g,'');
+  symbols.innerHTML = '';
+  for(const ch of text){
+    if(ch===' '){
+      const gap = document.createElement('div');
+      gap.style.width='12px';
+      gap.style.height='48px';
+      symbols.appendChild(gap);
+    } else {
+      const div = document.createElement('div');
+      div.className='symbol';
+      div.innerHTML = makePigpenSVG(ch,48);
+      div.title = ch;
+      symbols.appendChild(div);
+    }
+  }
+}
+
+// keyboard typing
+document.addEventListener('keydown', (e)=>{
+  if(e.key.length===1 && /[a-zA-Z]/.test(e.key)){
+    plain.value += e.key.toUpperCase();
+    e.preventDefault();
+    updateAll();
+  } else if(e.key==='Backspace'){ plain.value = plain.value.slice(0,-1); updateAll(); e.preventDefault(); }
+  else if(e.key===' '){ plain.value += ' '; updateAll(); e.preventDefault(); }
+});
+
+plain.addEventListener('input', updateAll);
+
+document.getElementById('clear').addEventListener('click', ()=>{
+  plain.value=''; updateAll();
+});
+document.getElementById('copy').addEventListener('click', ()=>{
+  navigator.clipboard?.writeText(plain.value).then(()=>alert('Plaintext copied'));
+});
+document.getElementById('download-svg').addEventListener('click', ()=>{
+  const nodes = Array.from(symbols.querySelectorAll('.symbol svg'));
+  if(nodes.length===0){ alert('No symbols to download'); return; }
+  const w = nodes.length*52;
+  const h = 52;
+  let content = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
+  nodes.forEach((svgEl,i)=>{
+    const outer = svgEl.outerHTML;
+    const inner = outer.replace(/^<svg[^>]*>|<\/svg>$/g,'');
+    content += `<g transform="translate(${i*52+4},4)">${inner}</g>`;
+  });
+  content += `</svg>`;
+  const blob = new Blob([content],{type:'image/svg+xml'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'pigpen_symbols.svg'; a.click();
+  URL.revokeObjectURL(url);
+});
+
+updateAll();
+</script>
